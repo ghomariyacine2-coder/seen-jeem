@@ -1,0 +1,88 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const QUESTIONS_FILE = path.join(__dirname, '..', 'data', 'questions.json');
+const POINTS = [200, 400, 600];
+const CATEGORIES_PER_GAME = 6;
+const QUESTIONS_PER_CELL = 2;
+
+let lastGood = null;
+
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function isValidQuestion(q) {
+  return q && typeof q === 'object'
+    && typeof q.category === 'string' && q.category.trim()
+    && POINTS.includes(Number(q.points))
+    && typeof q.question === 'string' && q.question.trim()
+    && typeof q.answer === 'string' && q.answer.trim()
+    && (q.image === undefined || q.image === null || typeof q.image === 'string');
+}
+
+/**
+ * Reads data/questions.json fresh each time, so edits apply on the next game
+ * without restarting the server. Falls back to the last valid copy if the file
+ * is broken.
+ */
+function loadQuestions() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(QUESTIONS_FILE, 'utf8'));
+    const list = Array.isArray(raw) ? raw : raw.questions;
+    if (!Array.isArray(list)) throw new Error('questions.json must contain an array');
+    const valid = list.filter(isValidQuestion).map((q) => ({
+      category: q.category.trim(),
+      points: Number(q.points),
+      question: q.question.trim(),
+      answer: q.answer.trim(),
+      image: q.image ? String(q.image).trim() : null,
+    }));
+    const skipped = list.length - valid.length;
+    if (skipped) console.warn(`[questions] skipped ${skipped} invalid entries`);
+    lastGood = valid;
+    return valid;
+  } catch (err) {
+    console.error('[questions] failed to load questions.json:', err.message);
+    if (lastGood) return lastGood;
+    throw err;
+  }
+}
+
+/**
+ * Builds a board: up to 6 random categories (only those that have at least one
+ * question for every point value), each with 3 cells (200/400/600). Each cell
+ * gets up to 2 random questions: the first is asked, the second is used by the
+ * "swap question" lifeline.
+ */
+function buildBoard() {
+  const questions = loadQuestions();
+  const byCat = new Map();
+  for (const q of questions) {
+    if (!byCat.has(q.category)) byCat.set(q.category, { 200: [], 400: [], 600: [] });
+    byCat.get(q.category)[q.points].push(q);
+  }
+  const eligible = [...byCat.entries()].filter(([, levels]) => POINTS.every((p) => levels[p].length > 0));
+  const chosen = shuffle(eligible).slice(0, CATEGORIES_PER_GAME);
+
+  return {
+    categories: chosen.map(([name, levels]) => ({
+      name,
+      cells: POINTS.map((points) => ({
+        points,
+        questions: shuffle(levels[points]).slice(0, QUESTIONS_PER_CELL),
+        used: false,
+        wonBy: null,
+      })),
+    })),
+  };
+}
+
+module.exports = { buildBoard, loadQuestions, POINTS };

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a110e">
+  <title>سين جيم — النسخة الجزائرية</title>
+  <meta name="description" content="لعبة أسئلة جماعية جزائرية: أنشئ غرفة، شارك الرابط، والعبوا في فريقين.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div class="flag-strip"></div>
+  <main class="home-wrap">
+    <div class="logo" aria-label="سين جيم">
+      <span class="seen">سين</span><span class="star">★</span><span class="jeem">جيم</span>
+    </div>
+    <p class="tagline">لعبة الأسئلة الجماعية — النسخة الجزائرية <span class="mini-flag" role="img" aria-label="علم الجزائر"></span></p>
+
+    <section class="card">
+      <h2 class="card-title">ابدأ لعبة جديدة</h2>
+      <button id="createBtn" class="btn btn-primary btn-lg">إنشاء غرفة</button>
+      <p id="createError" class="error" role="alert"></p>
+    </section>
+
+    <div class="divider">أو</div>
+
+    <section class="card">
+      <h2 class="card-title">الانضمام إلى غرفة</h2>
+      <form id="joinForm" class="join-row" autocomplete="off">
+        <input id="codeInput" class="input code-input" maxlength="4" placeholder="ABCD"
+               inputmode="text" autocapitalize="characters" spellcheck="false" aria-label="رمز الغرفة">
+        <button class="btn btn-ghost" type="submit">انضمام</button>
+      </form>
+      <p id="joinError" class="error" role="alert"></p>
+    </section>
+
+    <section class="card how">
+      <h2 class="card-title">كيفاش نلعبو؟</h2>
+      <ol>
+        <li>المضيف ينشئ غرفة ويبعث الرابط للصحاب.</li>
+        <li>كل واحد يكتب اسمه ويختار فريقه.</li>
+        <li>كل فريق في دوره يختار سؤال من اللوحة ويجاوب قبل ما يكمل الوقت.</li>
+        <li>المضيف يشوف الجواب ويحكم: صح ولا غلط.</li>
+      </ol>
+    </section>
+  </main>
+  <script src="/js/common.js"></script>
+  <script src="/js/home.js"></script>
+</body>
+</html>
