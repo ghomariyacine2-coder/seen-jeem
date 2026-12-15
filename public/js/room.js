@@ -23,6 +23,7 @@
   let joined = false;
   let lastEventId = null;
   let lastOverlayKey = null;
+  let lastFocusedForm = null;
   let lastPhase = null;
   let lastTurnMine = false;
 
@@ -170,8 +171,10 @@
       closeOverlay();
       preserveFocus(renderLobby);
     } else if (state.phase === 'game') {
-      renderGame();
-      renderOverlay();
+      preserveFocus(() => {
+        renderGame();
+        renderOverlay();
+      });
     } else if (state.phase === 'over') {
       closeOverlay();
       renderOver();
@@ -187,7 +190,8 @@
     if (ev.id === lastEventId) return;
     lastEventId = ev.id;
     if (ev.type === 'start') toast(`🎲 القرعة: يبدأ ${teamName(ev.team)}`, 'success');
-    if (ev.type === 'steal') toast(`❌ غلط! الفرصة الآن لـ ${teamName(ev.team)}`, 'error');
+    if (ev.type === 'wrong') toast(`❌ «${ev.text}» غلط! الفرصة لـ ${teamName(ev.next)}`, 'error');
+    if (ev.type === 'timeout') toast(`⏰ الوقت كمل! الفرصة لـ ${teamName(ev.next)}`, 'error');
     if (ev.type === 'lifeline') {
       const l = LIFELINES[ev.lifeline];
       toast(`${l.ico} ${teamName(ev.team)} استعمل «${l.name}»`, 'success');
@@ -250,7 +254,7 @@
 
     const hostNote = you.isHost && h('p', { class: 'host-note' },
       h('b', null, '👑 أنت المضيف. '),
-      'الجواب الصحيح يظهر على شاشتك وأنت لي تحكم صح ولا غلط، لهذا الأفضل تبقى حَكَم بدون فريق. تقدر تبدّل أسماء الفرق بالضغط عليها.');
+      'تقدر تلعب في فريق كيما الآخرين. أنت لي تبدا اللعبة، تبدّل أسماء الفرق (اضغط على الاسم) وتطرد لاعب إذا لزم. الأجوبة يصححها الموقع وحدو.');
 
     const bottom = h('div', { class: 'bottom-bar' }, h('div', { class: 'bottom-bar-inner' },
       you.isHost
@@ -327,7 +331,8 @@
     const g = state.game;
     const you = me();
     const myTurn = g.phase === 'board' && you.team === g.turn;
-    const canPick = g.phase === 'board' && (myTurn || you.isHost);
+    const turnTeamOnline = state.players.some((p) => p.team === g.turn && p.connected);
+    const canPick = g.phase === 'board' && (myTurn || (you.isHost && !turnTeamOnline));
 
     if (myTurn && !lastTurnMine && navigator.vibrate) navigator.vibrate(80);
     lastTurnMine = myTurn;
@@ -335,7 +340,7 @@
     let bannerText;
     if (g.phase !== 'board') bannerText = '…';
     else if (myTurn) bannerText = '🔥 دوركم! اختاروا سؤال من اللوحة';
-    else if (you.isHost) bannerText = `دور ${teamName(g.turn)} — تقدر تختار في بلاصتهم`;
+    else if (canPick) bannerText = `حتى واحد من ${teamName(g.turn)} ماراهوش متصل — اختار في بلاصتهم`;
     else bannerText = `⏳ دور ${teamName(g.turn)} باش يختار`;
     const banner = h('div', { class: `turn-banner t${g.turn}` + (myTurn ? ' mine' : '') }, bannerText);
 
@@ -379,7 +384,42 @@
     overlay.classList.remove('hidden');
     if (wasHidden) overlay.scrollTop = 0;
     lastOverlayKey = key;
+    // Put the cursor in the answer box as soon as it's our team's turn to answer.
+    const input = overlay.querySelector('.answer-input');
+    if (input && input.dataset.key !== lastFocusedForm) {
+      lastFocusedForm = input.dataset.key;
+      setTimeout(() => input.focus(), 0);
+    }
     updateTimer();
+  }
+
+  function guessLine(gs) {
+    if (gs.verdict === 'timeout') return h('div', { class: `guess t${gs.team}` }, `⏰ ${teamName(gs.team)}: ما جاوبوش في الوقت`);
+    const ok = gs.verdict !== 'wrong';
+    return h('div', { class: `guess t${gs.team}` },
+      ok ? '✅ ' : '❌ ', `${teamName(gs.team)}`, gs.by ? h('span', { class: 'muted' }, ` (${gs.by})`) : '', ': ',
+      h('b', null, `«${gs.text}»`));
+  }
+
+  function answerForm(c) {
+    const formKey = `answer-${c.cat}-${c.row}-${c.attempt}`;
+    const input = h('input', {
+      class: 'input answer-input', maxlength: '80', placeholder: 'اكتب الجواب هنا…', autocomplete: 'off',
+      'aria-label': 'الجواب', dataset: { key: formKey }, enterkeyhint: 'send',
+    });
+    const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, 'أرسل ✓');
+    return h('form', {
+      class: 'answer-form',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const text = input.value.trim();
+        if (!text) { input.focus(); return; }
+        btn.disabled = true;
+        input.disabled = true;
+        const ok = await act('game:answer', { text });
+        if (!ok) { btn.disabled = false; input.disabled = false; input.focus(); }
+      },
+    }, input, btn);
   }
 
   function questionCard(c) {
@@ -389,8 +429,8 @@
     const lifelines = state.teams[c.answering].lifelines;
 
     const answeringText = c.attempt === 1
-      ? (myTeamAnswering ? '🎯 دوركم! تشاورو وجاوبو' : `🎯 يجاوب: ${teamName(c.answering)}`)
-      : (myTeamAnswering ? '⚡ الفريق الآخر غلط! الفرصة ليكم' : `⚡ فرصة لـ ${teamName(c.answering)}`);
+      ? (myTeamAnswering ? '🎯 دوركم! تشاورو واكتبو الجواب' : `✍️ ${teamName(c.answering)} يكتبو الجواب…`)
+      : (myTeamAnswering ? '⚡ الفريق الآخر غلط! الفرصة ليكم' : `⚡ فرصة لـ ${teamName(c.answering)}…`);
 
     const lifelineBtns = myTeamAnswering && h('div', null,
       h('div', { class: 'muted', style: { fontSize: '0.85rem', marginBottom: '6px', textAlign: 'center' } }, 'وسائل المساعدة (مرة وحدة في اللعبة)'),
@@ -403,13 +443,6 @@
         }, h('span', { class: 'ico' }, l.ico), h('span', null, l.name), h('span', { class: 'muted', style: { fontSize: '0.72rem' } }, l.hint));
       })));
 
-    const hostPanel = you.isHost && h('div', { class: 'host-panel' },
-      h('div', { class: 'label' }, '👑 الجواب (يظهر لك وحدك)'),
-      h('div', { class: 'answer' }, c.answer || ''),
-      h('div', { class: 'judge-row' },
-        h('button', { class: 'btn btn-primary', type: 'button', onclick: () => act('game:judge', { correct: true }) }, '✅ صح'),
-        h('button', { class: 'btn btn-danger', type: 'button', onclick: () => act('game:judge', { correct: false }) }, '❌ غلط')));
-
     return h('div', { class: 'qcard' },
       h('div', { class: 'qmeta' },
         h('span', { class: 'qcat' }, c.catName),
@@ -417,22 +450,22 @@
       h('div', { class: `answering t${c.answering}` }, answeringText),
       h('div', { class: 'qtext' }, c.question),
       c.image && h('img', { class: 'qimg', src: c.image, alt: '' }),
-      c.timeUp
-        ? h('div', { class: 'timeup' }, '⏰ انتهى الوقت! ' + (you.isHost ? 'احكم على الجواب' : 'المضيف يحكم'))
-        : h('div', null,
-          h('div', { class: 'timer-num', id: 'timerNum' }, ''),
-          h('div', { class: 'timer' }, h('div', { class: 'timer-fill', id: 'timerFill' }))),
-      lifelineBtns,
-      hostPanel,
-      !you.isHost && h('div', { class: 'wait-host' }, `المضيف (${hostName()}) هو لي يحكم`));
+      c.guesses.length > 0 && h('div', { class: 'guesses' }, c.guesses.map(guessLine)),
+      h('div', null,
+        h('div', { class: 'timer-num', id: 'timerNum' }, ''),
+        h('div', { class: 'timer' }, h('div', { class: 'timer-fill', id: 'timerFill' }))),
+      myTeamAnswering
+        ? answerForm(c)
+        : h('div', { class: 'wait-host' }, you.team === null ? '👀 راك تتفرج' : '⏳ استناو، إذا غلطو الفرصة تجيكم'),
+      lifelineBtns);
   }
 
   function revealCard(r) {
-    const you = me();
     let result;
     if (r.result === 'correct') {
       result = h('div', { class: `result t${r.team}` },
-        `✅ صح! ${teamName(r.team)} +${r.points}`, r.doubled ? ' (مضاعفة ×2)' : '');
+        r.verdict === 'close' ? '✅ قريب بزاف، تتحسب صح! ' : '✅ صح! ',
+        `${teamName(r.team)} +${r.points}`, r.doubled ? ' (مضاعفة ×2)' : '');
     } else {
       result = h('div', { class: 'result none' }, '😅 حتى واحد ما جاوب صح');
     }
@@ -443,12 +476,15 @@
       h('div', { class: 'muted', style: { textAlign: 'center' } }, 'الجواب الصحيح'),
       h('div', { class: 'reveal-answer' }, r.answer),
       result,
-      you.isHost
-        ? h('button', { class: 'btn btn-gold btn-lg', type: 'button', onclick: () => act('game:next') }, 'متابعة ←')
-        : h('div', { class: 'wait-host' }, '⏳ المضيف يكمل…'));
+      r.guesses && r.guesses.length > 0 && h('div', { class: 'guesses' }, r.guesses.map(guessLine)),
+      h('button', { class: 'btn btn-gold btn-lg', type: 'button', onclick: () => act('game:next') },
+        'متابعة ← ', h('span', { id: 'autoNext', class: 'auto-next' }, '')));
   }
 
   function updateTimer() {
+    const r = state && state.phase === 'game' && state.game && state.game.phase === 'reveal' && state.game.reveal;
+    const auto = r && document.getElementById('autoNext');
+    if (auto) auto.textContent = `(${Math.max(0, Math.ceil((r.autoNextAt - (Date.now() + clockOffset)) / 1000))})`;
     const c = state && state.phase === 'game' && state.game && state.game.phase === 'question' && state.game.current;
     if (!c) return;
     const num = document.getElementById('timerNum');

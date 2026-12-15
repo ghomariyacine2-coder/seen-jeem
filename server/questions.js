@@ -25,7 +25,8 @@ function isValidQuestion(q) {
     && POINTS.includes(Number(q.points))
     && typeof q.question === 'string' && q.question.trim()
     && typeof q.answer === 'string' && q.answer.trim()
-    && (q.image === undefined || q.image === null || typeof q.image === 'string');
+    && (q.image === undefined || q.image === null || typeof q.image === 'string')
+    && (q.accept === undefined || (Array.isArray(q.accept) && q.accept.every((a) => typeof a === 'string')));
 }
 
 /**
@@ -44,6 +45,7 @@ function loadQuestions() {
       question: q.question.trim(),
       answer: q.answer.trim(),
       image: q.image ? String(q.image).trim() : null,
+      accept: Array.isArray(q.accept) ? q.accept.map((a) => a.trim()).filter(Boolean) : [],
     }));
     const skipped = list.length - valid.length;
     if (skipped) console.warn(`[questions] skipped ${skipped} invalid entries`);

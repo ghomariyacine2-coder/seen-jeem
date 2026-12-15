@@ -380,6 +380,15 @@ button, input { font-family: inherit; font-size: inherit; color: inherit; }
 .lifeline:disabled { opacity: 0.35; cursor: not-allowed; }
 .lifeline.used { text-decoration: line-through; }
 
+.answer-form { display: flex; gap: 8px; }
+.answer-form .input { flex: 1; font-size: 1.15rem; font-weight: 700; }
+.answer-form .btn { min-width: 96px; }
+.guesses { display: flex; flex-direction: column; gap: 6px; }
+.guess { padding: 8px 12px; border-radius: 12px; background: var(--surface-2); font-size: 0.95rem; }
+.guess.t0 { border-inline-start: 4px solid var(--green); }
+.guess.t1 { border-inline-start: 4px solid var(--red); }
+.auto-next { opacity: 0.7; font-size: 0.9em; margin-inline-start: 4px; }
+
 .host-panel {
   border: 1.5px dashed rgba(246, 196, 69, 0.45); background: var(--gold-soft);
   border-radius: 16px; padding: 12px; display: flex; flex-direction: column; gap: 10px;

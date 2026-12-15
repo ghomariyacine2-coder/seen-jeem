@@ -1,8 +1,9 @@
 # سين جيم — Seen Jeem (Algerian edition)
 
 An online, real-time, Jeopardy-style trivia game in Arabic (RTL), themed around Algeria.
-Players open a link on their phones, pick a team, and play team vs. team. One player is the
-**host**: they see the answers and decide "صح" (correct) or "غلط" (wrong).
+Players open a link on their PCs or phones, pick a team, and play team vs. team. The answering
+team types its answer and the server checks it automatically, forgiving small typos and spelling
+variants. Nobody sees the right answer before it is revealed, so everyone can play.
 
 - Node.js + Express + Socket.IO, plain HTML/CSS/JS (no build step)
 - In-memory rooms (no database)
@@ -25,8 +26,8 @@ Open <http://localhost:3000>. The port comes from `PORT` (default `3000`).
 2. Click **📋 نسخ الرابط** and open the link in a second tab (or on your phone, using your
    computer's LAN IP instead of `localhost`). Enter another nickname.
 3. Each tab taps a team. The host's **🚀 ابدأ اللعبة** button unlocks when both teams have a player.
-4. Play: the team on turn picks a cell, the host judges, a wrong answer passes the question to
-   the other team, then the answer is revealed and the host taps **متابعة**.
+4. Play: the team on turn picks a cell and types an answer; a wrong answer (or running out of
+   time) passes the question to the other team, then the answer is revealed and the game moves on.
 
 Two tabs of the same browser are handled: the second tab gets its own identity automatically.
 
@@ -45,13 +46,17 @@ host grace period once.
 
 - **Board:** 6 random categories × 3 values (200 / 400 / 600). Each cell holds up to 2 random
   questions from the JSON; the second one is used by the "swap question" lifeline.
-- **Turns:** a random team starts; turns alternate after every question. The host may also pick
-  on behalf of the team on turn (handy if the host runs the game on a TV).
-- **Answering:** 30-second countdown (set `QUESTION_SECONDS` to change). When time runs out the
-  host still judges, so a last-second answer can count.
-  - Correct → the answering team gets the points.
-  - Wrong → the other team gets one try for the same points (new countdown).
+- **Turns:** a random team starts; turns alternate after every question. Only the team on turn can
+  pick (the room's host can pick for them only if nobody from that team is connected).
+- **Answering:** any member of the answering team types the answer; the first submission counts.
+  30-second countdown (set `QUESTION_SECONDS` to change).
+  - Correct or close enough → the answering team gets the points.
+  - Wrong, or time runs out → the other team gets one try for the same points (new countdown).
   - Wrong again → the answer is revealed and nobody scores.
+- **Answer screen:** shows the right answer and every guess; anyone can tap **متابعة**, and it
+  continues by itself after 8 seconds (`REVEAL_SECONDS`).
+- **Room host:** the player who created the room. They start the game, rename teams, kick players
+  and press "play again", and they play in a team like everyone else.
 - **Lifelines** (once per team per game, only for the team currently answering):
   - 📞 **اتصال بصديق**: adds 30 seconds.
   - 🔄 **تغيير السؤال**: replaces the question with the cell's other question (first attempt only).
@@ -64,7 +69,7 @@ host grace period once.
 - Room codes are 4 letters; the shareable link is `/room/ABCD`.
 - A secret player token is kept in `localStorage`, so a refresh or dropped connection returns the
   player to the same room and team. Other players see them as "غير متصل" meanwhile.
-- If the host leaves (button) the host role moves immediately to the longest-present player; if
+- If the room host leaves (button) the host role moves immediately to the longest-present player; if
   the host just drops, they get 15 seconds to come back first.
 - In the lobby, players disconnected for more than 2 minutes are removed. During a game they keep
   their seat.
@@ -76,10 +81,15 @@ host grace period once.
 `data/questions.json` is an array of:
 
 ```json
-{ "category": "كرة القدم", "points": 400, "question": "…", "answer": "…", "image": "https://… (optional)" }
+{ "category": "كرة القدم", "points": 400, "question": "…", "answer": "جمال بلماضي", "accept": ["بلماضي", "Belmadi"], "image": "https://… (optional)" }
 ```
 
 - `points` must be `200`, `400` or `600`.
+- `answer` is what's displayed on the answer screen. Text in `(…)` is shown but not required, and
+  `/` separates equally valid answers (`"الخضر / محاربو الصحراء"`).
+- `accept` (optional) lists other answers to count as correct: short forms, other spellings,
+  French/English or Latin-script names. You don't need to list typos, hamza/alef variants, ة/ه,
+  ى/ي, tashkeel, "ال" or Arabic-Indic digits: those are handled automatically.
 - A category is used only if it has at least one question at each of the three values; give each
   value 2 or more questions so the swap lifeline is available.
 - `image` is optional: a full URL, or a path such as `/img/photo.jpg` for a file you put in
@@ -122,7 +132,8 @@ and provides `PORT`. Under **Settings → Networking**, click **Generate Domain*
 server/
   index.js      Express app, HTTP routes, Socket.IO event wiring
   rooms.js      Rooms, players, teams, host transfer, reconnection, cleanup
-  game.js       Game rules: board, turns, timer, judging, lifelines, winner
+  game.js       Game rules: board, turns, timer, answers, lifelines, winner
+  answers.js    Automatic answer checking (normalisation + typo tolerance)
   questions.js  Loads and validates data/questions.json, builds random boards
   errors.js     User-facing error type
 public/
@@ -136,10 +147,11 @@ public/
 data/
   questions.json
 test/
+  answers.js    Answer checker cases
   smoke.js      End-to-end test over Socket.IO
 ```
 
 The server is the single source of truth. Clients only send intents (`game:pick`,
-`game:judge`, …); the server checks who is allowed to do what (host only, team on turn only,
-lifeline not used yet, cell not used yet, …) and sends each player their own view. The answer
-to an open question is only ever sent to the host.
+`game:answer`, …); the server checks who is allowed to do what (host only, team on turn only,
+lifeline not used yet, cell not used yet, …) and sends each player their own view. The right
+answer is never sent to any client before the reveal.

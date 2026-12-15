@@ -1,9 +1,12 @@
 'use strict';
 
 const { buildBoard } = require('./questions');
+const { checkAnswer } = require('./answers');
 const { fail } = require('./errors');
 
 const QUESTION_SECONDS = Number(process.env.QUESTION_SECONDS) || 30;
+const REVEAL_SECONDS = Number(process.env.REVEAL_SECONDS) || 8; // the answer screen moves on by itself
+const ANSWER_MAX = 80;
 const CALL_FRIEND_BONUS_SECONDS = 30;
 const LIFELINES = ['call', 'swap', 'double'];
 
@@ -16,18 +19,23 @@ function clearTimer(room) {
   room.timer = null;
 }
 
-/** (Re)starts the countdown for the current question. The server owns the clock. */
+/**
+ * (Re)starts the countdown for the current attempt. The server owns the clock:
+ * when it runs out, the attempt counts as a wrong answer.
+ */
 function startTimer(room, seconds) {
   clearTimer(room);
   const c = room.game.current;
+  const attempt = c.attempt;
   const ms = Math.round(seconds * 1000);
   c.endsAt = Date.now() + ms;
   c.durationMs = ms;
-  c.timeUp = false;
   room.timer = setTimeout(() => {
     room.timer = null;
-    if (room.game && room.game.current === c && room.game.phase === 'question') {
-      c.timeUp = true;
+    const g = room.game;
+    if (g && g.current === c && g.phase === 'question' && c.attempt === attempt) {
+      c.guesses.push({ team: c.answering, by: null, text: null, verdict: 'timeout' });
+      failAttempt(room, 'timeout');
       room.notify();
     }
   }, ms);
@@ -78,7 +86,9 @@ function reset(room) {
 function pick(room, { player, isHost }, payload) {
   const g = room.game;
   if (g.phase !== 'board') fail('ليس وقت اختيار سؤال');
-  if (!isHost && player.team !== g.turn) fail('ليس دور فريقك');
+  // The host may pick for a team only if nobody from that team is connected (so the game never gets stuck).
+  const turnTeamOnline = room.teamMembers(g.turn).some((p) => p.connected);
+  if (player.team !== g.turn && !(isHost && !turnTeamOnline)) fail('ليس دور فريقك');
   const cat = Number(payload && payload.cat);
   const row = Number(payload && payload.row);
   if (!Number.isInteger(cat) || !Number.isInteger(row)) fail('خانة غير صالحة');
@@ -98,29 +108,46 @@ function pick(room, { player, isHost }, payload) {
     doubleBy: null,
     endsAt: 0,
     durationMs: 0,
-    timeUp: false,
+    guesses: [], // { team, by, text, verdict } for every attempt, shown on the reveal screen
   };
   g.phase = 'question';
   startTimer(room, QUESTION_SECONDS);
 }
 
-function judge(room, { isHost }, payload) {
+function answer(room, { player }, payload) {
   const g = room.game;
-  if (!isHost) fail('الحكم للمضيف فقط');
   if (g.phase !== 'question') fail('لا يوجد سؤال مطروح');
-  const correct = payload && payload.correct === true;
   const c = g.current;
-  const cell = cellOf(room);
+  if (player.team !== c.answering) fail('ماشي دور فريقك باش يجاوب');
+  const text = typeof (payload && payload.text) === 'string'
+    ? payload.text.replace(/[\u0000-\u001F\u007F]/g, '').replace(/\s+/g, ' ').trim().slice(0, ANSWER_MAX)
+    : '';
+  if (!text) fail('اكتب الجواب أولاً');
 
-  if (correct) {
-    const points = cell.points * (c.doubleBy === c.answering ? 2 : 1);
-    room.teams[c.answering].score += points;
-    cell.wonBy = c.answering;
-    finishQuestion(room, { result: 'correct', team: c.answering, points, doubled: c.doubleBy === c.answering });
-  } else if (c.attempt === 1) {
+  const cell = cellOf(room);
+  const verdict = checkAnswer(text, cell.questions[c.qIndex]);
+  c.guesses.push({ team: c.answering, by: player.name, text, verdict });
+
+  if (verdict === 'wrong') {
+    failAttempt(room, 'wrong');
+    return;
+  }
+  const doubled = c.doubleBy === c.answering;
+  const points = cell.points * (doubled ? 2 : 1);
+  room.teams[c.answering].score += points;
+  cell.wonBy = c.answering;
+  finishQuestion(room, { result: 'correct', team: c.answering, points, doubled, verdict });
+}
+
+/** A wrong answer or a timeout: the other team gets one try, then the answer is revealed. */
+function failAttempt(room, reason) {
+  const c = room.game.current;
+  const last = c.guesses[c.guesses.length - 1];
+  if (c.attempt === 1) {
+    const from = c.answering;
     c.attempt = 2;
     c.answering = 1 - c.team;
-    event(room, { type: 'steal', team: c.answering });
+    event(room, { type: reason === 'timeout' ? 'timeout' : 'wrong', team: from, next: c.answering, text: last && last.text });
     startTimer(room, QUESTION_SECONDS);
   } else {
     finishQuestion(room, { result: 'none', team: null, points: 0 });
@@ -141,13 +168,27 @@ function finishQuestion(room, result) {
     question: q.question,
     answer: q.answer,
     image: q.image,
+    guesses: c.guesses,
+    autoNextAt: Date.now() + REVEAL_SECONDS * 1000,
   };
+  room.timer = setTimeout(() => {
+    room.timer = null;
+    if (room.game === g && g.phase === 'reveal' && g.current === c) {
+      advance(room);
+      room.notify();
+    }
+  }, REVEAL_SECONDS * 1000);
 }
 
-function next(room, { isHost }) {
+/** Anyone in the room can skip the answer screen; otherwise it moves on after REVEAL_SECONDS. */
+function next(room) {
+  if (room.game.phase !== 'reveal') fail('لا يمكن المتابعة الآن');
+  advance(room);
+}
+
+function advance(room) {
   const g = room.game;
-  if (!isHost) fail('المتابعة للمضيف فقط');
-  if (g.phase !== 'reveal') fail('لا يمكن المتابعة الآن');
+  clearTimer(room);
   g.turn = 1 - g.current.team;
   g.current = null;
   g.reveal = null;
@@ -189,7 +230,7 @@ function lifeline(room, { player }, payload) {
 }
 
 /** What clients see. Only the host's view contains the answer while a question is open. */
-function view(room, isHost) {
+function view(room) {
   const g = room.game;
   if (!g) return null;
   const out = {
@@ -221,13 +262,13 @@ function view(room, isHost) {
       doubleBy: c.doubleBy,
       endsAt: c.endsAt,
       durationMs: c.durationMs,
-      timeUp: c.timeUp,
+      guesses: c.guesses,
       canSwap: c.attempt === 1 && c.qIndex === 0 && cell.questions.length > 1,
     };
-    if (isHost) out.current.answer = q.answer;
+    // The right answer is never sent to anyone before the reveal.
   }
   if (g.phase === 'reveal') out.reveal = g.reveal;
   return out;
 }
 
-module.exports = { start, reset, pick, judge, next, lifeline, view, clearTimer, freshLifelines };
+module.exports = { start, reset, pick, answer, next, lifeline, view, clearTimer, freshLifelines };

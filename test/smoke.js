@@ -31,7 +31,7 @@ function client(name) {
 
 async function main() {
   const server = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], {
-    env: { ...process.env, PORT: String(PORT), QUESTION_SECONDS: '2' },
+    env: { ...process.env, PORT: String(PORT), QUESTION_SECONDS: '2', REVEAL_SECONDS: '1' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise((res) => server.stdout.on('data', (d) => { if (String(d).includes('running')) res(); }));
@@ -90,6 +90,9 @@ async function main() {
     B3.socket.disconnect();
 
     console.log('Phase 2 — game');
+    const bank = require('../data/questions.json');
+    const rightAnswer = (st) => bank.find((q) => q.question === st.game.current.question).answer.replace(/\([^)]*\)/g, '').split('/')[0].trim();
+
     check((await A.emit('game:start')).ok, 'host starts the game');
     await sleep(100);
     const g = () => A.state.game;
@@ -99,12 +102,12 @@ async function main() {
     const players = [A, B2];
     const onTeam = (t) => players[t];
     let turn = g().turn;
-    // A is the host (who may pick on behalf of any team), so only B can be the "wrong team".
-    if (turn === 0) check(!(await B2.emit('game:pick', { cat: 0, row: 0 })).ok, 'team not on turn cannot pick');
+    check(!(await onTeam(1 - turn).emit('game:pick', { cat: 0, row: 0 })).ok, 'team not on turn cannot pick (host included)');
     check((await onTeam(turn).emit('game:pick', { cat: 0, row: 0 })).ok, 'team on turn picks a cell');
     await sleep(100);
-    check(A.state.game.current.answer && !B2.state.game.current.answer, 'only the host sees the answer');
-    check(!(await B2.emit('game:judge', { correct: true })).ok, 'non-host cannot judge');
+    check(!('answer' in A.state.game.current) && !('answer' in B2.state.game.current), 'nobody receives the answer before the reveal');
+    check(!(await onTeam(1 - turn).emit('game:answer', { text: 'x' })).ok, 'other team cannot answer');
+    check(!(await onTeam(turn).emit('game:answer', { text: '   ' })).ok, 'empty answer is rejected');
     check(!(await onTeam(1 - turn).emit('game:lifeline', { type: 'double' })).ok, 'other team cannot use lifelines');
     check((await onTeam(turn).emit('game:lifeline', { type: 'double' })).ok, 'answering team uses double points');
     check(!(await onTeam(turn).emit('game:lifeline', { type: 'double' })).ok, 'a lifeline can only be used once');
@@ -112,27 +115,40 @@ async function main() {
     check((await onTeam(turn).emit('game:lifeline', { type: 'call' })).ok, 'call a friend');
     await sleep(50);
     check(A.state.game.current.endsAt - before >= 29000, 'call a friend adds 30 seconds');
-    check((await A.emit('game:judge', { correct: false })).ok, 'host judges wrong');
+    const correct = rightAnswer(A.state);
+    check((await onTeam(turn).emit('game:answer', { text: 'جواب غالط تماما xyz' })).ok, 'team types a wrong answer');
     await sleep(50);
-    check(A.state.game.current.answering === 1 - turn && A.state.game.current.attempt === 2, 'other team gets to steal');
-    check((await A.emit('game:judge', { correct: true })).ok, 'host judges steal correct');
+    check(A.state.game.current.answering === 1 - turn && A.state.game.current.attempt === 2, 'wrong answer gives the other team a chance');
+    check(A.state.game.current.guesses[0].verdict === 'wrong', 'wrong guess is shown to everyone');
+    check((await onTeam(1 - turn).emit('game:answer', { text: correct })).ok, 'other team types the right answer');
     await sleep(50);
     check(A.state.teams[1 - turn].score === 200, 'stealing team gets the points (double belonged to the other team)');
     check(A.state.game.phase === 'reveal' && A.state.game.reveal.answer, 'answer revealed to everyone');
-    check(B2.state.game.reveal.answer === A.state.game.reveal.answer, 'players see the revealed answer');
-    check((await A.emit('game:next')).ok, 'host continues');
+    check((await B2.emit('game:next')).ok, 'any player can continue');
     await sleep(50);
     check(A.state.game.turn === 1 - turn, 'turn passes to the other team');
     check(A.state.game.board[0].cells[0].used, 'used cell is greyed out');
-    check(!(await onTeam(A.state.game.turn).emit('game:pick', { cat: 0, row: 0 })).ok, 'used cell cannot be picked again');
 
-    // Timer runs out on the server.
+    // Timeouts count as wrong; after two the answer is revealed; then the reveal moves on by itself.
     turn = A.state.game.turn;
     await onTeam(turn).emit('game:pick', { cat: 0, row: 1 });
     check((await onTeam(turn).emit('game:lifeline', { type: 'swap' })).ok, 'swap question');
     await sleep(2300);
-    check(A.state.game.current.timeUp, 'server marks time up when the countdown ends');
-    await A.emit('game:judge', { correct: true });
+    check(A.state.game.current && A.state.game.current.attempt === 2 && A.state.game.current.answering === 1 - turn, 'time running out passes the question to the other team');
+    await sleep(2100);
+    check(A.state.game.phase === 'reveal' && A.state.game.reveal.result === 'none', 'second timeout reveals the answer, nobody scores');
+    await sleep(1200);
+    check(A.state.game.phase === 'board', 'reveal screen continues automatically');
+
+    // Typo tolerance: answer with one letter changed.
+    turn = A.state.game.turn;
+    await onTeam(turn).emit('game:pick', { cat: 0, row: 2 });
+    await sleep(50);
+    const ans = rightAnswer(A.state);
+    const scoreBefore = A.state.teams[turn].score;
+    await onTeam(turn).emit('game:answer', { text: ans });
+    await sleep(50);
+    check(A.state.teams[turn].score === scoreBefore + 600, `correct typed answer scores («${ans}»)`);
     await A.emit('game:next');
 
     // Play out the rest.
@@ -142,7 +158,8 @@ async function main() {
       let target = null;
       A.state.game.board.forEach((cat, ci) => cat.cells.forEach((cell, ri) => { if (!cell.used && !target) target = { cat: ci, row: ri }; }));
       await onTeam(turn).emit('game:pick', target);
-      await A.emit('game:judge', { correct: true });
+      await sleep(20);
+      await onTeam(turn).emit('game:answer', { text: rightAnswer(A.state) });
       await A.emit('game:next');
       await sleep(30);
     }

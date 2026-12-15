@@ -309,9 +309,9 @@ class RoomManager {
     if (room.phase !== 'game' || !room.game) fail('لا توجد لعبة جارية');
     switch (action) {
       case 'pick': game.pick(room, ctx, payload); break;
-      case 'judge': game.judge(room, ctx, payload); break;
+      case 'answer': game.answer(room, ctx, payload); break;
       case 'lifeline': game.lifeline(room, ctx, payload); break;
-      case 'next': game.next(room, ctx); break;
+      case 'next': game.next(room); break;
       default: fail('إجراء غير معروف');
     }
     this.broadcast(room);
@@ -319,7 +319,7 @@ class RoomManager {
 
   // ---------- state ----------
 
-  /** Each player gets a personalised view (only the host sees the answer). */
+  /** Each player gets their own view (their id, team and host flag). */
   broadcast(room) {
     if (!this.rooms.has(room.code)) return;
     for (const player of room.players.values()) {
@@ -343,7 +343,7 @@ class RoomManager {
         .map((p) => ({ id: p.id, name: p.name, team: p.team, connected: p.connected, isHost: p.token === room.hostToken })),
       teams: room.teams.map((t) => ({ name: t.name, score: t.score, lifelines: { ...t.lifelines } })),
       canStart: room.canStart(),
-      game: game.view(room, isHost),
+      game: game.view(room),
     };
   }
 
