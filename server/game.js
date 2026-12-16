@@ -53,7 +53,7 @@ function cellOf(room) {
 }
 
 function start(room) {
-  const board = buildBoard();
+  const board = buildBoard(room.seenQuestions);
   if (board.categories.length === 0) fail('لا توجد أسئلة كافية في ملف الأسئلة');
   for (const t of room.teams) {
     t.score = 0;
@@ -111,6 +111,7 @@ function pick(room, { player, isHost }, payload) {
     guesses: [], // { team, by, text, verdict } for every attempt, shown on the reveal screen
   };
   g.phase = 'question';
+  room.seenQuestions.add(cell.questions[0].question);
   startTimer(room, QUESTION_SECONDS);
 }
 
@@ -220,6 +221,7 @@ function lifeline(room, { player }, payload) {
     const cell = cellOf(room);
     if (c.attempt !== 1 || c.qIndex !== 0 || cell.questions.length < 2) fail('لا يمكن تغيير هذا السؤال');
     c.qIndex = 1;
+    room.seenQuestions.add(cell.questions[1].question);
     startTimer(room, QUESTION_SECONDS);
   } else if (type === 'double') {
     if (c.doubleBy !== null) fail('النقاط مضاعفة بالفعل');

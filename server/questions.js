@@ -59,30 +59,49 @@ function loadQuestions() {
 }
 
 /**
- * Builds a board: up to 6 random categories (only those that have at least one
- * question for every point value), each with 3 cells (200/400/600). Each cell
- * gets up to 2 random questions: the first is asked, the second is used by the
- * "swap question" lifeline.
+ * Builds a board of 6 categories × 3 cells (200/400/600). Each cell gets up to
+ * 2 questions: the first is asked, the second is used by the "swap question"
+ * lifeline.
+ *
+ * `used` holds the questions this room has already seen. Unseen questions are
+ * always preferred, and categories with the most unseen questions are picked
+ * first, so a room only sees a repeat once it has gone through the whole bank.
  */
-function buildBoard() {
+function buildBoard(used = new Set()) {
   const questions = loadQuestions();
   const byCat = new Map();
   for (const q of questions) {
     if (!byCat.has(q.category)) byCat.set(q.category, { 200: [], 400: [], 600: [] });
     byCat.get(q.category)[q.points].push(q);
   }
-  const eligible = [...byCat.entries()].filter(([, levels]) => POINTS.every((p) => levels[p].length > 0));
-  const chosen = shuffle(eligible).slice(0, CATEGORIES_PER_GAME);
+  const fresh = (list) => list.filter((q) => !used.has(q.question));
+  const eligible = shuffle([...byCat.entries()].filter(([, levels]) => POINTS.every((p) => levels[p].length > 0)));
+
+  // Categories that still have an unseen question at every level come first,
+  // then the ones with the most unseen questions overall.
+  const score = ([, levels]) => {
+    const unseen = POINTS.map((p) => fresh(levels[p]).length);
+    return (unseen.every((n) => n > 0) ? 1000 : 0) + unseen.reduce((a, b) => a + b, 0);
+  };
+  const chosen = eligible
+    .map((entry) => ({ entry, s: score(entry) }))
+    .sort((a, b) => b.s - a.s)
+    .slice(0, CATEGORIES_PER_GAME)
+    .map(({ entry }) => entry);
 
   return {
-    categories: chosen.map(([name, levels]) => ({
+    categories: shuffle(chosen).map(([name, levels]) => ({
       name,
-      cells: POINTS.map((points) => ({
-        points,
-        questions: shuffle(levels[points]).slice(0, QUESTIONS_PER_CELL),
-        used: false,
-        wonBy: null,
-      })),
+      cells: POINTS.map((points) => {
+        const unseen = shuffle(fresh(levels[points]));
+        const seen = shuffle(levels[points].filter((q) => used.has(q.question)));
+        return {
+          points,
+          questions: [...unseen, ...seen].slice(0, QUESTIONS_PER_CELL),
+          used: false,
+          wonBy: null,
+        };
+      }),
     })),
   };
 }

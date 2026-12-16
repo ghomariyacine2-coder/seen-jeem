@@ -45,6 +45,7 @@ class Room {
     this.phase = 'lobby'; // lobby | game | over
     this.game = null;
     this.banned = new Set();
+    this.seenQuestions = new Set(); // questions already asked in this room, avoided in later games
     this.emptySince = Date.now();
     this.timer = null;
     this.notify = () => {};
